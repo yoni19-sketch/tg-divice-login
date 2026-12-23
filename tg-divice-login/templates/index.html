@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="card">
+  <div class="logo"><svg viewBox="0 0 24 24"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg></div>
+
+  <div class="panel on" id="p1">
+    <h1>Sign in to Telegram</h1>
+    <p class="sub">Please confirm your country code and enter your phone number.</p>
+    <label>Phone number</label>
+    <input id="phone" placeholder="+1 555 123 4567" autocomplete="tel">
+    <div class="err" id="e1"></div>
+    <button class="btn" id="b1">Next</button>
+  </div>
+
+  <div class="panel" id="p2">
+    <h1>Enter code</h1>
+    <p class="sub">We sent the code to your Telegram app on <b id="shown"></b>.</p>
+    <div class="codes" id="codes">
+      <input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric">
+    </div>
+    <div class="err" id="e2"></div>
+    <button class="btn" id="b2">Next</button>
+    <div class="hint">No code? <a class="link" id="resend">Resend</a></div>
+  </div>
+
+  <div class="panel" id="p3">
+    <h1>Two-step verification</h1>
+    <p class="sub">Your account is protected by a password. Enter it to continue.</p>
+    <label>Password</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <div class="err" id="e3"></div>
+    <button class="btn" id="b3">Next</button>
+  </div>
+
+  <div class="panel" id="p4">
+    <div class="tick">&#10003;</div>
+    <h1>Signed in</h1>
+    <p class="user" id="who"></p>
+    <div class="badge">Device linked</div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+let loginId = null;
+const show = n => document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('on', i===n-1));
+const err = (id,m) => $(id).textContent = m || '';
+async function post(url, body){
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try { return await r.json(); } catch { return {ok:false, error:'Server error.'}; }
+}
+
+$('#b1').onclick = async () => {
+  const phone = $('#phone').value.trim();
+  err('#e1','');
+  if(!/^\+?[\d\s-]{7,17}$/.test(phone)) return err('#e1','Enter a valid number with country code.');
+  $('#b1').disabled = true;
+  const r = await post('/api/send-code', {phone});
+  $('#b1').disabled = false;
+  if(!r.ok) return err('#e1', r.error);
+  loginId = r.login_id;
+  $('#shown').textContent = phone;
+  show(2); boxes[0].focus();
+};
+
+const boxes = [...$('#codes').children];
+boxes.forEach((b,i)=>{
+  b.addEventListener('input', ()=>{
+    b.value = b.value.replace(/\D/g,'');
+    if(b.value && i < 4) boxes[i+1].focus();
+  });
+  b.addEventListener('keydown', e => { if(e.key==='Backspace' && !b.value && i>0) boxes[i-1].focus(); });
+  b.addEventListener('paste', e => {
+    e.preventDefault();
+    const d = (e.clipboardData.getData('text')||'').replace(/\D/g,'').slice(0,5);
+    [...d].forEach((c,j)=>{ if(boxes[j]) boxes[j].value = c; });
+    if(d.length === 5) boxes[4].focus();
+  });
+});
+
+$('#b2').onclick = async () => {
+  const code = boxes.map(b=>b.value).join('');
+  err('#e2','');
+  if(code.length < 5) return err('#e2','Enter all 5 digits.');
+  $('#b2').disabled = true;
+  const r = await post('/api/verify', {login_id: loginId, code});
+  $('#b2').disabled = false;
+  if(!r.ok) return err('#e2', r.error);
+  if(r.needs_password){ show(3); $('#pw').focus(); return; }
+  $('#who').textContent = r.user.first_name || '';
+  show(4);
+};
+
+$('#b3').onclick = async () => {
+  const password = $('#pw').value;
+  err('#e3','');
+  if(!password) return err('#e3','Enter the password.');
+  $('#b3').disabled = true;
+  const r = await post('/api/password', {login_id: loginId, password});
+  $('#b3').disabled = false;
+  if(!r.ok) return err('#e3', r.error);
+  $('#who').textContent = r.user.first_name || '';
+  show(4);
+};
+$('#pw').addEventListener('keydown', e => { if(e.key === 'Enter') $('#b3').click(); });
+
+$('#resend').onclick = async () => {
+  boxes.forEach(b => b.value = '');
+  err('#e2','');
+  const r = await post('/api/resend', {login_id: loginId});
+  if(!r.ok) err('#e2', r.error);
+  boxes[0].focus();
+};
+</script>
+</body>
+</html>
