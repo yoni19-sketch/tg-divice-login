@@ -9,7 +9,14 @@ from telethon.sessions import StringSession
 import config
 
 _loop = asyncio.new_event_loop()
-threading.Thread(target=_loop.run_forever, daemon=True).start()
+
+
+def _spin():
+    asyncio.set_event_loop(_loop)
+    _loop.run_forever()
+
+
+threading.Thread(target=_spin, daemon=True).start()
 
 
 def run(coro, timeout=90):
@@ -18,6 +25,15 @@ def run(coro, timeout=90):
 
 def spawn(coro):
     return asyncio.run_coroutine_threadsafe(coro, _loop)
+
+
+def _fire(coro):
+    """Schedule without waiting; swallow the exception so nothing goes unretrieved."""
+    fut = asyncio.run_coroutine_threadsafe(coro, _loop)
+    fut.add_done_callback(
+        lambda f: None if f.cancelled() else f.exception()
+    )
+    return fut
 
 
 def _profile():
@@ -31,16 +47,18 @@ def _profile():
     )
 
 
-def new_client():
+async def _build(session_string=None):
     return TelegramClient(
-        StringSession(), config.API_ID, config.API_HASH, **_profile()
+        StringSession(session_string or ""), config.API_ID, config.API_HASH, **_profile()
     )
+
+
+def new_client():
+    return run(_build())
 
 
 def client_from_session(session_string):
-    return TelegramClient(
-        StringSession(session_string), config.API_ID, config.API_HASH, **_profile()
-    )
+    return run(_build(session_string))
 
 
 # ---------- live pool: these are the devices staying attached ----------
@@ -54,10 +72,7 @@ def register(phone, client):
         old = live.get(phone)
         live[phone] = client
     if old is not None and old is not client:
-        try:
-            run(old.disconnect(), timeout=10)
-        except Exception:
-            pass
+        _fire(old.disconnect())
 
 
 def get_live(phone):
@@ -69,10 +84,7 @@ def drop(phone):
     with live_lock:
         client = live.pop(phone, None)
     if client is not None:
-        try:
-            run(client.disconnect(), timeout=10)
-        except Exception:
-            pass
+        _fire(client.disconnect())
 
 
 async def _supervise():
